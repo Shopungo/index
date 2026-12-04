@@ -3947,7 +3947,7 @@ body.app-dark #noteList>div,body.app-dark #cbNoteSearch{background:#101827;borde
  $('saveNoteBtn').onclick=()=>{let bodyHtml=$('noteBody').innerHTML,body=$('noteBody').innerText.trim();if(!body)return $('noteSaveState').textContent='Write a note first.';let x=notes.find(v=>v.id===en),date=new Date().toISOString();if(x){x.title=$('noteTitle').value.trim();x.body=body;x.bodyHtml=bodyHtml;x.attachments=nAttachments;x.date=date;}else notes.push({id:String(Date.now()),title:$('noteTitle').value.trim(),body,bodyHtml,attachments:nAttachments,date});save('personal_os_notes_v1',notes);en=null;nAttachments=[];$('noteTitle').value='';$('noteBody').innerHTML='';drawAttachments('noteAttachmentList',nAttachments);$('saveNoteBtn').textContent='Save note';$('noteSaveState').textContent='Saved';lists();};
  $('journalEntryList').onclick=e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.jv){let x=journal.find(x=>x.id===b.dataset.jv);$('journalTitle').value=x.title||'';$('journalBody').innerHTML=bodyHTML(x);jAttachments=x.attachments||[];drawAttachments('journalAttachmentList',jAttachments);$('journalBody').contentEditable='false';$('journalBody').style.background='';$('saveJournalBtn').textContent='Update entry';ej=x.id;journalMode('read',false);}else if(b.dataset.jd){journal=journal.filter(x=>x.id!==b.dataset.jd);save('personal_os_journal_v1',journal);lists();}else if(b.dataset.je){let x=journal.find(x=>x.id===b.dataset.je);ej=x.id;$('journalBody').contentEditable='true';$('journalBody').style.background='';$('journalTitle').value=x.title;$('journalBody').innerHTML=bodyHTML(x);jAttachments=x.attachments||[];drawAttachments('journalAttachmentList',jAttachments);$('saveJournalBtn').textContent='Update entry';journalMode('write',false);}};
  $('noteList').onclick=e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.nd){notes=notes.filter(x=>x.id!==b.dataset.nd);save('personal_os_notes_v1',notes);lists();}else if(b.dataset.ne){let x=notes.find(x=>x.id===b.dataset.ne);en=x.id;$('noteTitle').value=x.title;$('noteBody').innerHTML=bodyHTML(x);nAttachments=x.attachments||[];drawAttachments('noteAttachmentList',nAttachments);$('saveNoteBtn').textContent='Update note';}};
- window.PersonalJournal={render:lists};lists();
+ window.PersonalJournal={render:lists,newJournal:function(){ej=null;jAttachments=[];$('journalTitle').value='';$('journalBody').innerHTML='';$('journalBody').contentEditable='true';$('saveJournalBtn').textContent='Save entry';$('journalSaveState').textContent='New entry';drawAttachments('journalAttachmentList',jAttachments);journalMode('write',false);$('journalTitle').focus();},newNote:function(){en=null;nAttachments=[];$('noteTitle').value='';$('noteBody').innerHTML='';$('saveNoteBtn').textContent='Save note';$('noteSaveState').textContent='New note';drawAttachments('noteAttachmentList',nAttachments);$('notesPane').classList.remove('cb-notes-focus');$('notesPane').querySelector('.cb-note-editor-card')?.classList.remove('cb-editor-fullscreen');$('noteTitle').focus();}};lists();
  let st=read('personal_os_clock_state_v1',{running:false,paused:false,start:null,startedAt:null,elapsed:0,label:''}),sessions=read('personal_os_clock_sessions_v1',[]),ticker=null;
  sessions=sessions.map((x,i)=>({...x,id:x.id||('legacy_'+i+'_'+x.start)}));
  const elapsed=()=>st.elapsed+(st.running&&!st.paused?Date.now()-st.start:0), clock=ms=>{let n=Math.floor(ms/1000);return [Math.floor(n/3600),Math.floor(n%3600/60),n%60].map(v=>String(v).padStart(2,'0')).join(':');},persist=()=>{save('personal_os_clock_state_v1',st);save('personal_os_clock_sessions_v1',sessions);};
@@ -4009,7 +4009,7 @@ document.addEventListener('DOMContentLoaded', () => {
   };
   nav.addEventListener('click',e=>{const btn=e.target.closest('[data-chrono-tab]'); if(btn) setTab(btn.dataset.chronoTab);});
   let saved='today'; try { saved=localStorage.getItem('chronoBlockSubtab')||'today'; } catch(e) {}
-  setTab(['today','schedule','insights'].includes(saved)?saved:'today');
+  setTab(['today','schedule','insights','routines'].includes(saved)?saved:'today');
 });
 </script>
 
@@ -4291,5 +4291,300 @@ body.app-dark #cloudSyncModal .cloud-status{background:#1e293b;color:#cbd5e1}
 })();
 </script>
 
+<script id="chronoblock-outstanding-improvements">
+document.addEventListener('DOMContentLoaded', function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]); }); };
+  var read = function (key, fallback) { try { var v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (_) { return fallback; } };
+  var write = function (key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {} };
+  var todayKey = function () { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); };
+
+  /* Routines get their own ChronoBlock view; the existing routine records and tracker remain intact. */
+  var nav = $('chronoSubnav'), todayPanel = $('chronoTodayPanel'), routineSource = $('routinesPanel');
+  if (nav && todayPanel && routineSource && !$('chronoRoutinesPanel')) {
+    var routineTab = document.createElement('button');
+    routineTab.type = 'button'; routineTab.dataset.chronoTab = 'routines'; routineTab.setAttribute('aria-selected','false'); routineTab.textContent = 'Routines';
+    nav.appendChild(routineTab);
+    var routinePanel = document.createElement('section');
+    routinePanel.id = 'chronoRoutinesPanel'; routinePanel.className = 'chrono-subpanel'; routinePanel.dataset.chronoPanel = 'routines';
+    routinePanel.innerHTML = '<div class="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"><h2 class="text-lg font-bold text-slate-900">Routines & habits</h2><p class="mt-1 text-xs text-slate-500">Your routine checklist, schedule and recurrence settings in one place.</p></div>';
+    nav.insertAdjacentElement('afterend', routinePanel);
+    routinePanel.appendChild(routineSource);
+    routineSource.classList.remove('hidden');
+    var oldRoutineTab = $('tabRoutinesBtn');
+    if (oldRoutineTab) { oldRoutineTab.style.display = 'none'; oldRoutineTab.setAttribute('aria-hidden','true'); }
+    var oldTabBar = oldRoutineTab && oldRoutineTab.parentElement;
+    if (oldTabBar) oldTabBar.classList.remove('grid-cols-2');
+    var taskTab = $('tabTasksBtn');
+    if (taskTab) { taskTab.classList.add('w-full'); taskTab.setAttribute('aria-label','Task Inbox'); }
+    routineTab.addEventListener('click', function () {
+      if (oldRoutineTab) oldRoutineTab.click();
+    });
+    var oldSubnavClick = nav;
+    routineTab.addEventListener('click', function () {
+      oldSubnavClick.querySelectorAll('[data-chrono-tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b === routineTab)); });
+      routinePanel.classList.add('active');
+      todayPanel.classList.remove('active');
+      var schedule = $('chronoSchedulePanel'), insights = $('chronoInsightsPanel');
+      if (schedule) schedule.classList.remove('active');
+      if (insights) insights.classList.remove('active');
+      try { localStorage.setItem('chronoBlockSubtab','routines'); } catch (_) {}
+    });
+  }
+
+  /* Routine scheduling fields: one-time date, optional time/end date, and repeat pattern. */
+  var routineForm = $('addRoutineForm');
+  if (routineForm && !$('cbRoutineScheduleFields')) {
+    var scheduleFields = document.createElement('div');
+    scheduleFields.id = 'cbRoutineScheduleFields';
+    scheduleFields.className = 'grid grid-cols-2 sm:grid-cols-4 gap-2 border-t border-slate-200 pt-3';
+    scheduleFields.innerHTML =
+      '<label class="text-[11px] font-semibold text-slate-600">Start date<input id="cbRoutineStartDate" type="date" value="' + todayKey() + '" class="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"></label>' +
+      '<label class="text-[11px] font-semibold text-slate-600">Time (optional)<input id="cbRoutineTime" type="time" class="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"></label>' +
+      '<label class="text-[11px] font-semibold text-slate-600">End date (optional)<input id="cbRoutineEndDate" type="date" class="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"></label>' +
+      '<label class="text-[11px] font-semibold text-slate-600">Repeat<select id="cbRoutineRepeat" class="mt-1 w-full rounded-lg border border-slate-200 bg-white p-2 text-xs"><option value="none">Once</option><option value="daily">Daily</option><option value="weekdays">Weekdays</option><option value="weekly">Weekly</option></select></label>';
+    routineForm.appendChild(scheduleFields);
+    routineForm.addEventListener('submit', function () {
+      var payload = { startDate: $('cbRoutineStartDate').value || todayKey(), time: $('cbRoutineTime').value || '', endDate: $('cbRoutineEndDate').value || '', recurrence: $('cbRoutineRepeat').value || 'none' };
+      setTimeout(function () {
+        var rows = read('chronoblock_routines_v1', []);
+        if (!Array.isArray(rows) || !rows.length) return;
+        var row = rows[rows.length - 1];
+        if (row && !row.schedule) { row.schedule = payload; write('chronoblock_routines_v1', rows); renderRoutineSchedule(); }
+      }, 0);
+    }, true);
+  }
+  var routineList = $('routineList');
+  var routineScheduleBox = $('cbRoutineScheduleList');
+  if (routineSource && !routineScheduleBox) {
+    routineScheduleBox = document.createElement('section');
+    routineScheduleBox.id = 'cbRoutineScheduleList';
+    routineScheduleBox.className = 'mx-3 mb-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3';
+    routineScheduleBox.innerHTML = '<div class="flex items-center justify-between gap-2"><h3 class="text-xs font-bold text-emerald-900">Routine schedule</h3><span class="text-[10px] text-emerald-700">Date · time · repeat</span></div><div id="cbRoutineScheduleRows" class="mt-2 space-y-2"></div>';
+    var listHost = routineList && routineList.parentElement;
+    if (listHost) listHost.insertBefore(routineScheduleBox, routineList);
+  }
+  function renderRoutineSchedule() {
+    var dest = $('cbRoutineScheduleRows'); if (!dest) return;
+    var rows = read('chronoblock_routines_v1', []); if (!Array.isArray(rows)) rows = [];
+    var scheduled = rows.filter(function (r) { return r.schedule && (r.schedule.startDate || r.schedule.time || r.schedule.endDate || r.schedule.recurrence); });
+    if (!scheduled.length) { dest.innerHTML = '<p class="text-[11px] text-slate-500">Add a routine with a date or repeat pattern to build your schedule.</p>'; return; }
+    dest.innerHTML = scheduled.map(function (r) {
+      var sc = r.schedule || {};
+      var repeat = ({none:'Once',daily:'Daily',weekdays:'Weekdays',weekly:'Weekly'})[sc.recurrence || 'none'] || 'Once';
+      var details = [sc.startDate || 'No start date', sc.time || 'No time', sc.endDate ? 'Until ' + sc.endDate : '', repeat].filter(Boolean).join(' · ');
+      return '<details class="rounded-lg border border-emerald-100 bg-white p-2"><summary class="cursor-pointer flex items-center justify-between gap-2"><span class="min-w-0"><b class="block truncate text-xs text-slate-800">' + esc(r.title) + '</b><span class="text-[10px] text-slate-500">' + esc(details) + '</span></span><span class="text-[10px] font-semibold text-emerald-700">Edit</span></summary><form data-cb-routine-save="' + esc(r.id) + '" class="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-2"><label class="text-[10px] font-semibold text-slate-600">Start<input name="startDate" type="date" value="' + esc(sc.startDate || '') + '" class="mt-1 w-full rounded border p-1.5 text-xs"></label><label class="text-[10px] font-semibold text-slate-600">Time<input name="time" type="time" value="' + esc(sc.time || '') + '" class="mt-1 w-full rounded border p-1.5 text-xs"></label><label class="text-[10px] font-semibold text-slate-600">End<input name="endDate" type="date" value="' + esc(sc.endDate || '') + '" class="mt-1 w-full rounded border p-1.5 text-xs"></label><label class="text-[10px] font-semibold text-slate-600">Repeat<select name="recurrence" class="mt-1 w-full rounded border p-1.5 text-xs"><option value="none"' + ((sc.recurrence || 'none') === 'none' ? ' selected' : '') + '>Once</option><option value="daily"' + (sc.recurrence === 'daily' ? ' selected' : '') + '>Daily</option><option value="weekdays"' + (sc.recurrence === 'weekdays' ? ' selected' : '') + '>Weekdays</option><option value="weekly"' + (sc.recurrence === 'weekly' ? ' selected' : '') + '>Weekly</option></select></label><div class="col-span-2 sm:col-span-4 flex justify-end"><button class="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white" type="submit">Save schedule</button></div></form></details>';
+    }).join('');
+  }
+  var routineScheduleRows = $('cbRoutineScheduleRows');
+  if (routineScheduleRows) routineScheduleRows.addEventListener('submit', function (e) {
+    var form = e.target.closest('[data-cb-routine-save]'); if (!form) return;
+    e.preventDefault();
+    var rows = read('chronoblock_routines_v1', []); if (!Array.isArray(rows)) return;
+    var row = rows.find(function (r) { return String(r.id) === form.dataset.cbRoutineSave; }); if (!row) return;
+    row.schedule = { startDate: form.elements.startDate.value || '', time: form.elements.time.value || '', endDate: form.elements.endDate.value || '', recurrence: form.elements.recurrence.value || 'none' };
+    write('chronoblock_routines_v1', rows); renderRoutineSchedule();
+  });
+  renderRoutineSchedule();
+  if (routineList && window.MutationObserver) new MutationObserver(function () { renderRoutineSchedule(); }).observe(routineList, { childList: true, subtree: false });
+
+  /* Clear task entry point from Today, backed by the existing Task Inbox form. */
+  var actionBar = document.querySelector('[data-today-widget="actions"]');
+  var taskForm = $('addTaskForm'), taskInput = $('newTaskInput');
+  if (actionBar && taskForm && taskInput && !$('cbTodayQuickTask')) {
+    var quick = document.createElement('form');
+    quick.id = 'cbTodayQuickTask'; quick.className = 'flex flex-wrap sm:flex-nowrap gap-2 rounded-xl border border-indigo-100 bg-indigo-50/50 p-3';
+    quick.innerHTML = '<input id="cbTodayTaskText" type="text" required placeholder="Add a task to your inbox…" aria-label="New task" class="min-w-0 flex-1 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm"><button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Add task</button>';
+    actionBar.insertAdjacentElement('afterend', quick);
+    quick.addEventListener('submit', function (e) { e.preventDefault(); var v = $('cbTodayTaskText').value.trim(); if (!v) return; taskInput.value = v; taskForm.requestSubmit(); $('cbTodayTaskText').value = ''; });
+  }
+  var emptyTask = $('emptyTaskState');
+  if (emptyTask && !emptyTask.querySelector('[data-cb-empty-add]')) {
+    var emptyAdd = document.createElement('button'); emptyAdd.type = 'button'; emptyAdd.dataset.cbEmptyAdd = '1'; emptyAdd.className = 'mt-3 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white'; emptyAdd.textContent = 'Add your first task';
+    emptyAdd.addEventListener('click', function () { taskInput && taskInput.focus(); });
+    emptyTask.appendChild(emptyAdd);
+  }
+
+  /* Add three optional Today modules, with independent persisted visibility controls. */
+  var customize = $('todayCustomizePanel'), choices = customize && customize.querySelector('div.flex.flex-wrap');
+  var extras = $('chronoTodayExtras');
+  if (extras && !$('cbTodayRoutineWidget')) {
+    var widgets = [
+      '<section id="cbTodayRoutineWidget" data-cb-today-widget="routines" class="rounded-2xl border border-emerald-200 bg-white p-4"><div class="flex items-center justify-between gap-2"><div><b class="text-sm text-slate-900">Routines</b><p id="cbTodayRoutineSummary" class="text-xs text-slate-500">Daily checklist progress</p></div><button id="cbTodayOpenRoutines" type="button" class="text-xs font-semibold text-emerald-700">Open routines ↗</button></div></section>',
+      '<section id="cbTodayMilestoneWidget" data-cb-today-widget="milestones" class="rounded-2xl border border-amber-200 bg-white p-4"><div class="flex items-center justify-between gap-2"><div><b class="text-sm text-slate-900">Milestone progress</b><p id="cbTodayMilestoneSummary" class="text-xs text-slate-500">Goals and projects</p></div><button id="cbTodayOpenGoals" type="button" class="text-xs font-semibold text-amber-700">Open goals ↗</button></div><div id="cbTodayMilestoneRows" class="mt-2 space-y-2"></div></section>',
+      '<section id="cbTodayClockWidget" data-cb-today-widget="clock" class="rounded-2xl border border-sky-200 bg-white p-4"><div class="flex items-center justify-between gap-2"><div><b class="text-sm text-slate-900">Timekeeping</b><p id="cbTodayClockSummary" class="text-xs text-slate-500">Shift and activity clock</p></div><button id="cbTodayOpenClock" type="button" class="text-xs font-semibold text-sky-700">Open timekeeping ↗</button></div></section>'
+    ].join('');
+    extras.insertAdjacentHTML('beforeend', widgets);
+  }
+  if (choices) {
+    [['routines','Routine progress'],['milestones','Milestone progress'],['clock','Timekeeping']].forEach(function (item) {
+      if (choices.querySelector('[data-cb-module="' + item[0] + '"]')) return;
+      var label = document.createElement('label'); label.className = 'inline-flex items-center gap-1.5 text-xs';
+      label.innerHTML = '<input type="checkbox" data-cb-module="' + item[0] + '"> ' + item[1]; choices.appendChild(label);
+    });
+  }
+  var moduleState = read('chronoblock_today_modules_v1', {routines:false,milestones:false,clock:false});
+  function applyModules() {
+    ['routines','milestones','clock'].forEach(function (key) {
+      var el = document.querySelector('[data-cb-today-widget="' + key + '"]');
+      if (el) el.classList.toggle('hidden', moduleState[key] !== true);
+      var cb = document.querySelector('[data-cb-module="' + key + '"]');
+      if (cb) cb.checked = moduleState[key] === true;
+    });
+  }
+  if (customize) customize.addEventListener('change', function (e) {
+    var cb = e.target.closest('[data-cb-module]'); if (!cb) return;
+    moduleState[cb.dataset.cbModule] = cb.checked; write('chronoblock_today_modules_v1', moduleState); applyModules();
+  });
+  function renderTodayModules() {
+    var routines = read('chronoblock_routines_v1', []), logs = read('chronoblock_routine_logs_v1', {});
+    if (!Array.isArray(routines)) routines = [];
+    var day = todayKey(), done = Array.isArray(logs[day]) ? logs[day].length : 0;
+    var routineSummary = $('cbTodayRoutineSummary');
+    if (routineSummary) routineSummary.textContent = done + ' completed · ' + routines.length + ' routines';
+    var weekly = read('chronoblock_weekly_planning_v2', read('chronoblock_weekly_planning_v1', {}));
+    var milestones = (weekly && Array.isArray(weekly.milestones) ? weekly.milestones : []).filter(function (m) { return !m.archived; });
+    var total = 0, completed = 0;
+    milestones.forEach(function (m) { (m.tasks || []).forEach(function (t) { total++; if (t.done) completed++; }); });
+    var msSummary = $('cbTodayMilestoneSummary');
+    if (msSummary) msSummary.textContent = completed + '/' + total + ' milestone tasks complete';
+    var msRows = $('cbTodayMilestoneRows');
+    if (msRows) msRows.innerHTML = milestones.slice(0,4).map(function (m) {
+      var ts = m.tasks || [], pct = ts.length ? Math.round(ts.filter(function (t) { return t.done; }).length / ts.length * 100) : 0;
+      return '<div><div class="flex justify-between gap-2 text-[11px]"><span class="truncate text-slate-700">' + esc(m.title) + '</span><b class="text-amber-700">' + pct + '%</b></div><div class="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100"><div class="h-full bg-amber-500" style="width:' + pct + '%"></div></div></div>';
+    }).join('') || '<p class="text-[11px] text-slate-400">No active milestones.</p>';
+    var clockSummary = $('cbTodayClockSummary');
+    if (clockSummary) clockSummary.textContent = ($('clockStatus') && $('clockStatus').textContent) || 'Ready when you are';
+  }
+  $('cbTodayOpenRoutines') && ($('cbTodayOpenRoutines').onclick = function () { var b = nav && nav.querySelector('[data-chrono-tab="routines"]'); if (b) b.click(); });
+  $('cbTodayOpenGoals') && ($('cbTodayOpenGoals').onclick = function () { var b = document.querySelector('[data-chrono-tab="goals"]'); if (b) b.click(); else { var b2 = nav && nav.querySelector('[data-chrono-tab="insights"]'); if (b2) b2.click(); } });
+  $('cbTodayOpenClock') && ($('cbTodayOpenClock').onclick = function () { var b = nav && nav.querySelector('[data-chrono-tab="insights"]'); if (b) b.click(); });
+  applyModules(); renderTodayModules();
+  if (window.MutationObserver && $('clockStatus')) new MutationObserver(renderTodayModules).observe($('clockStatus'), {childList:true,characterData:true,subtree:true});
+  window.addEventListener('chronoblock:milestone-updated', renderTodayModules);
+
+  /* Group the milestone board by its owning goal/project and sort each group by due date. */
+  var milestoneList = $('milestonesList'), grouping = false;
+  function groupMilestones() {
+    if (!milestoneList || grouping) return;
+    var children = Array.prototype.slice.call(milestoneList.children);
+    if (!children.length || children.every(function (el) { return el.classList.contains('cb-ms-group'); })) return;
+    var groups = {};
+    children.forEach(function (card) {
+      var select = card.querySelector('[data-ms-owner]');
+      var key = select ? (select.value || '') : '';
+      var label = select && select.selectedOptions && select.selectedOptions[0] ? select.selectedOptions[0].textContent : 'Unattached';
+      if (!key) label = 'Unattached milestones';
+      if (!groups[key]) groups[key] = {label:label,key:key,cards:[]};
+      groups[key].cards.push(card);
+    });
+    grouping = true;
+    milestoneList.innerHTML = '';
+    Object.keys(groups).sort(function (a,b) { return groups[a].label.localeCompare(groups[b].label); }).forEach(function (key) {
+      var group = groups[key];
+      group.cards.sort(function (a,b) {
+        var ad = a.querySelector('[data-milestone-date]')?.value || '9999-99-99';
+        var bd = b.querySelector('[data-milestone-date]')?.value || '9999-99-99';
+        return ad.localeCompare(bd);
+      });
+      var details = document.createElement('details'); details.className = 'cb-ms-group rounded-xl border border-slate-200 bg-slate-50 p-3'; details.open = false;
+      var summary = document.createElement('summary'); summary.className = 'cursor-pointer flex items-center justify-between gap-2 text-xs font-bold text-slate-700';
+      summary.innerHTML = '<span>' + esc(group.label) + '</span><span class="text-[10px] font-semibold text-slate-500">' + group.cards.length + ' milestone(s)</span>';
+      var inner = document.createElement('div'); inner.className = 'mt-3 space-y-3';
+      group.cards.forEach(function (card) { inner.appendChild(card); });
+      details.append(summary, inner); milestoneList.appendChild(details);
+    });
+    grouping = false;
+  }
+  if (milestoneList && window.MutationObserver) {
+    new MutationObserver(function () { setTimeout(groupMilestones, 0); }).observe(milestoneList, {childList:true});
+    milestoneList.addEventListener('change', function () { setTimeout(function () { window.dispatchEvent(new Event('chronoblock:milestone-updated')); groupMilestones(); }, 0); });
+    milestoneList.addEventListener('click', function () { setTimeout(function () { window.dispatchEvent(new Event('chronoblock:milestone-updated')); groupMilestones(); }, 0); });
+    milestoneList.addEventListener('input', function (e) { if (e.target.matches('[data-milestone-title]')) setTimeout(function () { window.dispatchEvent(new Event('chronoblock:milestone-updated')); }, 120); });
+    setTimeout(groupMilestones, 0);
+  }
+
+  /* Compact, collapsible cards keep venue hours and weekly review out of the way until needed. */
+  function compactCard(section, id, label) {
+    if (!section || section.querySelector('.cb-compact-details')) return;
+    var first = section.firstElementChild, details = document.createElement('details');
+    details.className = 'cb-compact-details'; details.id = id;
+    var summary = document.createElement('summary'); summary.className = 'cb-compact-summary';
+    if (first) summary.appendChild(first); else summary.textContent = label;
+    var content = document.createElement('div'); content.className = 'cb-compact-content';
+    while (section.firstElementChild) content.appendChild(section.firstElementChild);
+    details.append(summary, content); section.appendChild(details);
+  }
+  compactCard($('venueHoursEditor') && $('venueHoursEditor').closest('section'), 'cbVenueHoursDetails', 'Venue / Open Hours');
+  compactCard($('reviewStatHours') && $('reviewStatHours').closest('section'), 'cbWeeklyReviewDetails', 'Weekly Review');
+
+  /* Focus chooser can jump directly into the existing Fitness or Writing focus views. */
+  var focusHeader = $('chronoFocusMode') && $('chronoFocusMode').querySelector('.focus-wrap > header');
+  if (focusHeader && !$('cbFocusDestinations')) {
+    var destinations = document.createElement('div'); destinations.id = 'cbFocusDestinations'; destinations.className = 'flex flex-wrap gap-2 ml-auto';
+    destinations.innerHTML = '<button type="button" id="cbFocusFitness" class="rounded-lg border px-3 py-2 text-xs font-semibold">Fitness focus</button><button type="button" id="cbFocusWriting" class="rounded-lg border px-3 py-2 text-xs font-semibold">Writing focus</button>';
+    var closeBtn = $('closeChronoFocus'); if (closeBtn) focusHeader.insertBefore(destinations, closeBtn);
+    $('cbFocusFitness').onclick = function () {
+      var b = $('modeFitnessBtn'); if (b) b.click();
+      $('closeChronoFocus') && $('closeChronoFocus').click();
+      setTimeout(function () { var f = $('fitnessWorkspace'); if (f) { f.classList.add('ff-focus-mode'); document.body.classList.add('ff-focus-active'); } }, 250);
+    };
+    $('cbFocusWriting').onclick = function () {
+      var b = $('modeJournalBtn'); if (b) b.click();
+      $('closeChronoFocus') && $('closeChronoFocus').click();
+      var j = $('journalWorkspace'); if (j) j.classList.add('cb-journal-focus');
+    };
+  }
+
+  /* New-item actions and save-and-return behavior for the Journal & Notes editors. */
+  var journalPane = $('journalPane'), notesPane = $('notesPane');
+  var journalCard = $('journalBody') && $('journalBody').closest('.bg-white');
+  var noteCard = $('noteBody') && $('noteBody').closest('.bg-white');
+  function addNewButton(parent, id, text, fn) {
+    if (!parent || $(id)) return;
+    var btn = document.createElement('button'); btn.type = 'button'; btn.id = id; btn.className = 'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700'; btn.textContent = text; btn.addEventListener('click', fn); parent.appendChild(btn);
+  }
+  var jAside = journalPane && journalPane.querySelector('aside'), nAside = notesPane && notesPane.querySelector('aside');
+  addNewButton(jAside && jAside.querySelector('h3') && jAside.querySelector('h3').parentElement, 'cbNewJournalEntry', '+ New entry', function () { window.PersonalJournal && window.PersonalJournal.newJournal(); });
+  addNewButton(nAside && nAside.querySelector('h3') && nAside.querySelector('h3').parentElement, 'cbNewNote', '+ New note', function () { window.PersonalJournal && window.PersonalJournal.newNote(); });
+  if (journalCard && !journalCard.querySelector('#cbNewJournalFromEditor')) {
+    var jBtn = document.createElement('button'); jBtn.id = 'cbNewJournalFromEditor'; jBtn.type = 'button'; jBtn.className = 'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold'; jBtn.textContent = '+ New entry';
+    jBtn.addEventListener('click', function () { window.PersonalJournal && window.PersonalJournal.newJournal(); });
+    var jHeading = journalCard.querySelector('h3'); if (jHeading) jHeading.insertAdjacentElement('afterend', jBtn);
+  }
+  if (noteCard && !noteCard.querySelector('#cbNewNoteFromEditor')) {
+    var nBtn = document.createElement('button'); nBtn.id = 'cbNewNoteFromEditor'; nBtn.type = 'button'; nBtn.className = 'rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold mb-2'; nBtn.textContent = '+ New note';
+    nBtn.addEventListener('click', function () { window.PersonalJournal && window.PersonalJournal.newNote(); });
+    var nHeading = noteCard.querySelector('h3'); if (nHeading) nHeading.insertAdjacentElement('afterend', nBtn);
+  }
+  if ($('saveJournalBtn')) $('saveJournalBtn').addEventListener('click', function () {
+    setTimeout(function () {
+      if ($('journalSaveState') && $('journalSaveState').textContent === 'Saved') {
+        if (journalCard) { journalCard.classList.remove('journal-focus-shell','reading'); }
+        document.body.classList.remove('journal-focus-open');
+        if ($('journalBody')) $('journalBody').contentEditable = 'true';
+        if ($('journalTitle')) $('journalTitle').focus();
+      }
+    }, 0);
+  });
+  if ($('saveNoteBtn')) $('saveNoteBtn').addEventListener('click', function () {
+    setTimeout(function () {
+      if ($('noteSaveState') && $('noteSaveState').textContent === 'Saved') {
+        if (noteCard) noteCard.classList.remove('cb-editor-fullscreen');
+        if (notesPane) notesPane.classList.remove('cb-notes-focus');
+        if ($('noteTitle')) $('noteTitle').focus();
+      }
+    }, 0);
+  });
+
+  /* Consistent small-screen and compact disclosure styling. */
+  if (!document.getElementById('cbOutstandingStyles')) {
+    var style = document.createElement('style'); style.id = 'cbOutstandingStyles';
+    style.textContent = '.cb-compact-details{width:100%}.cb-compact-summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px}.cb-compact-summary::-webkit-details-marker{display:none}.cb-compact-summary>div:first-child{flex:1;min-width:0}.cb-compact-summary:after{content:"Expand";font-size:10px;font-weight:700;color:#64748b;border:1px solid #e2e8f0;border-radius:7px;padding:4px 7px;white-space:nowrap}.cb-compact-details[open]>.cb-compact-summary:after{content:"Collapse"}.cb-compact-content{padding-top:12px}.cb-ms-group summary{list-style:none}.cb-ms-group summary::-webkit-details-marker{display:none}#cbRoutineScheduleFields input,#cbRoutineScheduleFields select{min-height:34px}#chronoRoutinesPanel #routinesPanel{width:100%}#chronoRoutinesPanel #routinesPanel>form{border-radius:14px;margin-bottom:12px}#chronoRoutinesPanel #routineList{max-height:none}#cbFocusDestinations{align-items:center}@media(max-width:760px){#cbFocusDestinations{margin-left:0;width:100%}#cbFocusDestinations button{flex:1}#chronoRoutinesPanel{padding-bottom:12px}}';
+    document.head.appendChild(style);
+  }
+});
+</script>
 </body>
 </html>
