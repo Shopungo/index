@@ -4213,7 +4213,7 @@ body.app-dark #cloudSyncModal .cloud-status{background:#1e293b;color:#cbd5e1}
    <div class="cloud-status"><div class="font-bold" id="cloudUserEmail"></div><div id="cloudSyncStatus" class="mt-1">Checking sync status…</div></div>
    <div id="cloudConflictActions" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-3 text-amber-950">
     <p class="text-sm font-bold">Both this device and cloud have changes</p><p class="text-xs mt-1">Choose which version should become the synced copy. Your local browser data is not deleted by either choice.</p>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3"><button id="cloudKeepLocal" class="primary" type="button">Use this device's data</button><button id="cloudUseRemote" class="secondary" type="button">Restore cloud data</button></div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3"><button id="cloudMergeBoth" class="primary sm:col-span-2" type="button">Merge both copies</button><button id="cloudKeepLocal" class="secondary" type="button">Use this device's data</button><button id="cloudUseRemote" class="secondary" type="button">Restore cloud data</button></div><p class="text-xs mt-2">Merge keeps unique records from both copies. If the same record has conflicting field values, this device's value is kept.</p>
    </div>
    <div class="flex flex-wrap gap-2"><button id="cloudSyncNow" class="primary" type="button">Sync now</button><button id="cloudSignOut" class="secondary" type="button">Sign out</button></div>
    <section class="rounded-xl border-2 border-indigo-200 bg-indigo-50/50 p-3 space-y-2">
@@ -4264,6 +4264,54 @@ body.app-dark #cloudSyncModal .cloud-status{background:#1e293b;color:#cbd5e1}
  async function getRemote(){const {data,error}=await client.from(TABLE).select('data,updated_at').eq('user_id',user.id).maybeSingle();if(error)throw error;return data||null}
  function applySnapshot(data){suppress=true;try{const existing=snapshot();Object.keys(existing).forEach(k=>{if(!(k in (data||{})))originalRemove.call(localStorage,k)});Object.entries(data||{}).forEach(([k,v])=>{if(isAppKey(k))originalSet.call(localStorage,k,String(v))})}finally{suppress=false}}
  async function pushSnapshot(local,remote){const updated=new Date().toISOString();const {data,error}=await client.from(TABLE).upsert({user_id:user.id,data:local,updated_at:updated},{onConflict:'user_id'}).select('updated_at').single();if(error)throw error;baseline={data:local,updated_at:data?.updated_at||updated};metaWrite({baseline,updatedAt:baseline.updated_at});setStatus('Synced just now','ok');$('cloudConflictActions').classList.add('hidden');conflict=null;}
+ function mergeValues(localValue,remoteValue){
+  if(localValue===undefined)return remoteValue;
+  if(remoteValue===undefined)return localValue;
+  if(Array.isArray(localValue)&&Array.isArray(remoteValue)){
+   const out=localValue.map(x=>x),seen=new Map();
+   const identity=x=>x&&typeof x==='object'&&!Array.isArray(x)?(x.id??x.uuid??x.key??null):null;
+   out.forEach((item,i)=>{const id=identity(item);if(id!==null)seen.set(String(id),i)});
+   for(const item of remoteValue){
+    const id=identity(item);
+    if(id!==null&&seen.has(String(id))){const i=seen.get(String(id));out[i]=mergeValues(out[i],item)}
+    else if(!out.some(existing=>stable(existing)===stable(item))){if(id!==null)seen.set(String(id),out.length);out.push(item)}
+   }
+   return out;
+  }
+  if(localValue&&remoteValue&&typeof localValue==='object'&&typeof remoteValue==='object'&&!Array.isArray(localValue)&&!Array.isArray(remoteValue)){
+   const out={...remoteValue,...localValue};
+   for(const key of new Set([...Object.keys(localValue),...Object.keys(remoteValue)])){
+    if(key in localValue&&key in remoteValue)out[key]=mergeValues(localValue[key],remoteValue[key]);
+   }
+   return out;
+  }
+  // For a field that exists in both copies but differs, retain the current device's value.
+  return localValue;
+ }
+ function mergeSnapshots(localData,remoteData){
+  const merged={...(remoteData||{}),...(localData||{})};
+  for(const key of new Set([...Object.keys(localData||{}),...Object.keys(remoteData||{})])){
+   if(key in (localData||{})&&key in (remoteData||{})){
+    try{const l=JSON.parse(localData[key]),r=JSON.parse(remoteData[key]);merged[key]=JSON.stringify(mergeValues(l,r))}
+    catch{merged[key]=localData[key]}
+   }
+  }
+  return merged;
+ }
+ async function mergeConflictCopies(){
+  if(!conflict||!user||busy)return;
+  const button=$('cloudMergeBoth');button.disabled=true;button.textContent='Merging…';busy=true;setStatus('Merging both copies…','busy');
+  const localData=conflict.local||snapshot(),remoteData=conflict.remote?.data||{};
+  const backupKey='chronoblock_premerge_backup_'+Date.now();
+  try{
+   originalSet.call(localStorage,backupKey,JSON.stringify({createdAt:new Date().toISOString(),local:localData,cloud:remoteData}));
+   const merged=mergeSnapshots(localData,remoteData);
+   await pushSnapshot(merged,conflict.remote);
+   applySnapshot(merged);
+   setStatus('Both copies merged and synced. A pre-merge backup is saved on this device.','ok');
+  }catch(err){setStatus('Merge could not finish: '+(err?.message||'unknown error')+'. Both original copies are still available.','error')}
+  finally{busy=false;button.disabled=false;button.textContent='Merge both copies'}
+ }
  async function syncCloud(reason='manual',choice=null){if(!client||!user||busy||!navigator.onLine)return;if(busy)return;busy=true;setStatus('Syncing…','busy');try{
    const local=snapshot(),m=metaRead();const base=m.baseline||baseline;const remote=await getRemote();
    if(choice==='local'){await pushSnapshot(local,remote);return}
@@ -4286,6 +4334,7 @@ body.app-dark #cloudSyncModal .cloud-status{background:#1e293b;color:#cbd5e1}
  $('cloudChangePasswordForm')?.addEventListener('submit',async e=>{e.preventDefault();const password=$('cloudNewPassword')?.value||'',confirm=$('cloudConfirmPassword')?.value||'',button=$('cloudChangePasswordSubmit'),message=$('cloudPasswordMessage');if(password.length<8){if(message)message.textContent='Use at least 8 characters.';return}if(password!==confirm){if(message)message.textContent='The passwords do not match.';return}if(!client||!user){if(message)message.textContent='Sign in before changing your password.';return}button.disabled=true;button.textContent='Updating…';if(message)message.textContent='';try{const {error}=await client.auth.updateUser({password});if(error)throw error;$('cloudChangePasswordForm').reset();if(message)message.textContent='Password updated successfully.'}catch(err){if(message)message.textContent=err?.message||'Could not update password.'}finally{button.disabled=false;button.textContent='Update password'}});
  $('cloudSignOut')?.addEventListener('click',async()=>{if(!client)return;await client.auth.signOut();user=null;baseline=null;showSignedIn();$('cloudConflictActions').classList.add('hidden');setStatus('Signed out · local data remains on this device')});
  $('cloudSyncNow')?.addEventListener('click',()=>syncCloud('manual'));
+ $('cloudMergeBoth')?.addEventListener('click',mergeConflictCopies);
  $('cloudKeepLocal')?.addEventListener('click',()=>syncCloud('choice','local'));
  $('cloudUseRemote')?.addEventListener('click',()=>syncCloud('choice','remote'));
  window.addEventListener('online',()=>syncCloud('online'));window.addEventListener('focus',()=>{if(user)syncCloud('focus')});document.addEventListener('visibilitychange',()=>{if(!document.hidden&&user)syncCloud('visible')});
